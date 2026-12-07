@@ -938,7 +938,9 @@ void SR_stage() {
    pipeline are declared below. */
 int mem_pcmux,
     target_pc,
-    trap_pc;
+    trap_pc,
+    v_mem_ld_cc,
+    v_mem_ld_reg;
 
 /************************* MEM_stage() *************************/
 void MEM_stage() {
@@ -946,10 +948,82 @@ void MEM_stage() {
   int ii,jj = 0;
 
   /* your code for MEM stage goes here */
+  int v_dcache_en, dcache_r = 0;
+  int we0 = 0, we1 = 0;
+  int write_data, read_word = 0, mem_data;
+  int addr0 = PS.MEM_ADDRESS & 0x1;
+  int byte;
+  int n, z, p, taken;
 
+  /* D-Cache enable: DCACHE.EN gated with MEM.V */
+  v_dcache_en = Get_DCACHE_EN(PS.MEM_CS) & PS.MEM_V;
 
+  // WE logic: word writes enable both bytes and byte writes enable the byte selected by MEM.ADDRESS[0]
+  if (Get_DCACHE_RW(PS.MEM_CS)) {
+    if (Get_DATA_SIZE(PS.MEM_CS)) {
+      we0 = 1;
+      we1 = 1;
+    } else if (addr0) {
+      we1 = 1;
+    } else {
+      we0 = 1;
+    }
+  }
 
+  // Write data logic: a byte store puts the low byte of MEM.ALU.RESULT in both halves so it lands in whichever byte WE selects. */
+  if (Get_DATA_SIZE(PS.MEM_CS))
+    write_data = Low16bits(PS.MEM_ALU_RESULT);
+  else
+    write_data = ((PS.MEM_ALU_RESULT & 0xFF) << 8) | (PS.MEM_ALU_RESULT & 0xFF);
 
+  // D-Cache access. Its output is 0x0000 when it is not enabled.
+  if (v_dcache_en)
+    dcache_access(PS.MEM_ADDRESS, &read_word, write_data, &dcache_r, we0, we1);
+  else
+    read_word = 0;
+
+  mem_stall = v_dcache_en && !dcache_r;
+
+  // Read data logic: byte loads pick the byte selected by MEM.ADDRESS[0] and sign-extend it.
+  if (Get_DATA_SIZE(PS.MEM_CS)) {
+    mem_data = Low16bits(read_word);
+  } else {
+    byte = addr0 ? ((read_word >> 8) & 0xFF) : (read_word & 0xFF);
+    mem_data = (byte & 0x80) ? (byte | 0xFF00) : byte;
+  }
+
+  //Control instruction targets
+  target_pc = Low16bits(PS.MEM_ADDRESS);
+  trap_pc   = mem_data;
+
+  // BR logic: 0 = PC+2, 1 = TARGET.PC, 2 = TRAP.PC
+  n = (PS.MEM_CC >> 2) & 0x1;
+  z = (PS.MEM_CC >> 1) & 0x1;
+  p = PS.MEM_CC & 0x1;
+  taken = (((PS.MEM_IR >> 11) & 0x1) && n) ||
+          (((PS.MEM_IR >> 10) & 0x1) && z) ||
+          (((PS.MEM_IR >> 9)  & 0x1) && p);
+  mem_pcmux = 0;
+  if (PS.MEM_V) {
+    if (Get_TRAP_OP(PS.MEM_CS))
+      mem_pcmux = 2;
+    else if (Get_UNCOND_OP(PS.MEM_CS) || (Get_BR_OP(PS.MEM_CS) && taken))
+      mem_pcmux = 1;
+  }
+
+  // LD.REG, LD.CC, BR.STALL gated with MEM.V (sent back to earlyier stages)
+  v_mem_ld_reg   = Get_MEM_LD_REG(PS.MEM_CS)   & PS.MEM_V;
+  v_mem_ld_cc    = Get_MEM_LD_CC(PS.MEM_CS)    & PS.MEM_V;
+  v_mem_br_stall = Get_MEM_BR_STALL(PS.MEM_CS) & PS.MEM_V;
+
+  // SR latches are always loaded and a stalled memory access sends a bubble.
+  NEW_PS.SR_ADDRESS    = Low16bits(PS.MEM_ADDRESS);
+  NEW_PS.SR_DATA       = mem_data;
+  NEW_PS.SR_NPC        = PS.MEM_NPC;
+  NEW_PS.SR_ALU_RESULT = PS.MEM_ALU_RESULT;
+  NEW_PS.SR_IR         = PS.MEM_IR;
+  NEW_PS.SR_DRID       = PS.MEM_DRID;
+  NEW_PS.SR_V          = PS.MEM_V && !mem_stall;
 
   /* The code below propagates the control signals from MEM.CS latch
      to SR.CS latch. You still need to latch other values into the
@@ -1065,7 +1139,6 @@ void DE_stage() {
   int *cs;                // control store word for the instruction in DE
   int sr1_id, sr2_id;     // register file read addresses
   int sr1needed, sr2needed, de_br_op;
-  int v_mem_ld_reg, v_mem_ld_cc;
   int agex_v;             // input to the AGEX.V latch
 
 
@@ -1082,11 +1155,6 @@ void DE_stage() {
   else
     sr2_id = PS.DE_IR & 0x7;
 
-  /* Valid load signals of the older instruction in MEM (LD.REG / LD.CC
-     gated with MEM.V). The AGEX ones come from AGEX_stage() and the SR
-     ones from SR_stage(). */
-  v_mem_ld_reg  = Get_MEM_LD_REG(PS.MEM_CS)   & PS.MEM_V;
-  v_mem_ld_cc   = Get_MEM_LD_CC(PS.MEM_CS)    & PS.MEM_V;
 
   // Dependency Check Logic
   dep_stall = 0;
