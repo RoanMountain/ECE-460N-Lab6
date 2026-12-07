@@ -987,16 +987,74 @@ void DE_stage() {
   int ii, jj = 0;
   int LD_AGEX; /* You need to write code to compute the value of
 		  LD.AGEX signal */
-
+  // Get the values needed in the control store.
+  CONTROL_STORE_ADDRESS = ((PS.DE_IR>>10)&0x3E)+((PS.DE_IR>>5)&0x1);
   /* your code for DE stage goes here */
+  int agex_v; // valid bit
+  int sr1needed = Get_SR1_NEEDED(CONTROL_STORE[CONTROL_STORE_ADDRESS]);
+  int sr2needed = Get_SR2_NEEDED(CONTROL_STORE[CONTROL_STORE_ADDRESS]);
 
+  int sr1_id = (PS.DE_IR>>6)&0x7;
+  int sr2_id;
+  int sr2_idmux = (PS.DE_IR>>13)&0x1;
+  if(sr2_idmux == 0){
+      // DE.IR[2:0]
+      sr2_id = PS.DE_IR & 0x7;
+  }else{
+      // DE.IR[11:9]
+      sr2_id = (PS.DE_IR >> 9) & 0x7;
+  }
+  if(PS.DE_V == 0){
+      if(mem_stall == 0){
+          LD_AGEX = 1;
+      }else{
+         LD_AGEX = 0;
+      }
+      v_de_br_stall = 0;
+      agex_v = 0;
+  }else{
+      if(Get_DE_BR_STALL(CONTROL_STORE[CONTROL_STORE_ADDRESS])==1){
+          v_de_br_stall = 1;
+          if(Get_DE_BR_OP(CONTROL_STORE[CONTROL_STORE_ADDRESS])==1){
+              if(Get_MEM_LD_CC(PS.MEM_CS)==1 || Get_AGEX_LD_CC(PS.AGEX_CS)==1||Get_SR_LD_CC(PS.SR_CS)==1){
+                  dep_stall = 1;
+                  agex_v = 0;
+                  if(mem_stall==0){
+                      LD_AGEX = 1;
+                  }else{
+                      LD_AGEX = 1;
+                  }
+              }else {
+                  dep_stall = 0;
+                  if(mem_stall==0){
+                      LD_AGEX = 1;
+                      agex_v = 1;
+                  }else{
+                      LD_AGEX = 0;
+                      agex_v = 0;
+                  }
+              }
+          }
+      }else {
 
-
-
-
+      }
+  }
   if (LD_AGEX) {
     /* Your code for latching into AGEX latches goes here */
 
+    NEW_PS.AGEX_NPC = PS.DE_NPC;
+    //NEW_PS.AGEX_CS =
+    NEW_PS.AGEX_IR = PS.DE_IR;
+    //NEW_PS.AGEX_SR1 =
+    //NEW_PS.AGEX_SR2 =
+    //NEW_PS.AGEX_CC =
+    int drmux_val = Get_DRMUX(CONTROL_STORE[CONTROL_STORE_ADDRESS]);
+    if(drmux_val == 0){
+        NEW_PS.AGEX_DRID = (PS.DE_IR>>9)&0x7;
+    }else if(drmux_val == 1){
+        NEW_PS.AGEX_DRID = 0x7;
+    }
+    NEW_PS.AGEX_V =  agex_v;
 
 
 
